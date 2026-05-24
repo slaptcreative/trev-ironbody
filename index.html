@@ -1,0 +1,1998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#0c0d0e" />
+<title>Iron Body</title>
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230c0d0e'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle' fill='%23e8a13a' font-family='Georgia'%3E%E2%9A%92%3C/text%3E%3C/svg%3E" />
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #0c0d0e; }
+  #root { min-height: 100vh; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+/* ---- localStorage-backed storage shim ----
+   Mirrors the async window.storage.get/set API the app was built on,
+   so the component code below is untouched. localStorage persists
+   permanently in a normal browser / installed web app. */
+window.storage = {
+  get: async (key) => {
+    try {
+      const v = localStorage.getItem(key);
+      return v == null ? null : { key, value: v };
+    } catch (e) { return null; }
+  },
+  set: async (key, value) => {
+    try { localStorage.setItem(key, value); return { key, value }; }
+    catch (e) { console.error("localStorage set failed", e); return null; }
+  },
+  delete: async (key) => {
+    try { localStorage.removeItem(key); return { key, deleted: true }; }
+    catch (e) { return null; }
+  },
+};
+</script>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback, useRef } = React;
+
+// ============================================================
+// PROGRAMS — two modes, each a 4-day Upper/Lower split.
+//
+//   GYM  : full commercial gym. Heavy compounds in the 3–6 range
+//          (deadlift, back squat, OHP, weighted pull-up) for neural
+//          drive + density, plus conditioning finishers on 2 days.
+//   HOME : same Upper/Lower skeleton, rebuilt around fixed kit —
+//          2×10 kg, 2×17 kg, 2×25 kg dumbbells, a pull-up bar, bands.
+//          25 kg is the load ceiling, so home Lower leans on
+//          single-leg work, tempo, pauses and band tension instead
+//          of load he doesn't own.
+//
+// Goal across both: harden existing muscle, sharpen definition,
+// protect joints at 40. Compounds heavy-ish, isolation at RIR 1–2,
+// failure only on the last isolation set.
+// ============================================================
+const PROGRAMS = {
+  gym: {
+    label: "Gym",
+    accent: "#e8a13a",
+    days: {
+      lowerA: {
+        name: "Lower A",
+        sub: "Squat focus · strength block",
+        accent: "#e8512a",
+        exercises: [
+          { id: "gla1", name: "Back Squat", scheme: "4×4–6", rir: "80–85% · RIR 1–2", note: "Strength block — leave a rep or two" },
+          { id: "gla2", name: "Romanian Deadlift", scheme: "3×6–8", rir: "RIR 1–2", note: "Hamstring stretch, flat back" },
+          { id: "gla3", name: "Walking Lunge", scheme: "3×10–12", rir: "RIR 1–2", note: "Per leg · controlled stride" },
+          { id: "gla4", name: "Leg Extension", scheme: "3×12–15", rir: "Failure last set", note: "Lengthened partials to finish" },
+          { id: "gla5", name: "Standing Calf Raise", scheme: "4×10–12", rir: "RIR 1–2", note: "Full stretch, pause at bottom" },
+          { id: "gla6", name: "Hanging Leg Raise", scheme: "3×10–15", rir: "RIR 1–2", note: "Core power — slow, no swing", muscle: "core" },
+        ],
+      },
+      upperA: {
+        name: "Upper A",
+        sub: "Press focus · strength block",
+        accent: "#2a7de8",
+        exercises: [
+          { id: "gua1", name: "Standing Overhead Press", scheme: "4×4–6", rir: "80–85% · RIR 1–2", note: "Strength block — strict, no leg drive" },
+          { id: "gua2", name: "Weighted Pull-up", scheme: "4×5–8", rir: "RIR 1–2", note: "Full hang, full stretch" },
+          { id: "gua3", name: "Flat Barbell Bench", scheme: "3×6–8", rir: "RIR 1–2", note: "" },
+          { id: "gua4", name: "Chest-Supported Row", scheme: "3×8–12", rir: "RIR 1–2", note: "Squeeze, no torso heave" },
+          { id: "gua5", name: "Cable Lateral Raise", scheme: "3×12–15", rir: "RIR 1–2", note: "Lengthened — slow negatives" },
+          { id: "gua6", name: "Triceps Pushdown", scheme: "3×12–15", rir: "RIR 0–1 last", note: "" },
+        ],
+      },
+      lowerB: {
+        name: "Lower B",
+        sub: "Posterior chain + conditioning",
+        accent: "#1f9e5a",
+        exercises: [
+          { id: "glb1", name: "Deadlift", scheme: "4×3–5", rir: "80–85% · RIR 1–2", note: "Strength block — reset each rep" },
+          { id: "glb2", name: "Bulgarian Split Squat", scheme: "3×8–10", rir: "RIR 1–2", note: "Per leg · deep front-knee travel" },
+          { id: "glb3", name: "Seated Leg Curl", scheme: "3×10–12", rir: "RIR 1–2", note: "" },
+          { id: "glb4", name: "Hip Thrust", scheme: "3×8–12", rir: "RIR 1–2", note: "Pause and squeeze at the top" },
+          { id: "glb5", name: "Seated Calf Raise", scheme: "3×12–15", rir: "RIR 1–2", note: "" },
+          { id: "gcf1", name: "Kettlebell Swing", scheme: "5×15", rir: "Explosive · ~30s rest", note: "Conditioning finisher — hips snap, heart rate up", muscle: "cond" },
+        ],
+      },
+      upperB: {
+        name: "Upper B",
+        sub: "Hypertrophy + conditioning",
+        accent: "#9b51e0",
+        exercises: [
+          { id: "gub1", name: "Incline DB Press", scheme: "3×8–10", rir: "RIR 1–2", note: "" },
+          { id: "gub2", name: "Lat Pulldown", scheme: "3×8–12", rir: "RIR 1–2", note: "Neutral grip, full stretch" },
+          { id: "gub3", name: "Single-Arm Cable Row", scheme: "3×10–12", rir: "RIR 1–2", note: "" },
+          { id: "gub4", name: "DB Lateral Raise", scheme: "3×12–15", rir: "RIR 0–1 last", note: "Lengthened bias" },
+          { id: "gub5", name: "Rope Face Pull", scheme: "3×15", rir: "RIR 1–2", note: "Rear delts + cuff health", muscle: "rear" },
+          { id: "gub6", name: "Incline DB Curl", scheme: "3×10–12", rir: "RIR 1–2", note: "Lengthened" },
+          { id: "gcf2", name: "Medicine Ball Slam", scheme: "5×8", rir: "Max intent · ~30s rest", note: "Conditioning finisher — explosive through the core", muscle: "cond" },
+        ],
+      },
+    },
+    order: ["lowerA", "upperA", "lowerB", "upperB"],
+  },
+
+  home: {
+    label: "Home",
+    accent: "#3fb6c4",
+    days: {
+      lowerA: {
+        name: "Lower A",
+        sub: "Quad focus · tempo & single-leg",
+        accent: "#e8512a",
+        exercises: [
+          { id: "hla1", name: "DB Bulgarian Split Squat", scheme: "4×10–12", rir: "RIR 1–2", note: "Per leg · 25 kg DBs · 3s down, pause at bottom" },
+          { id: "hla2", name: "DB Goblet Squat", scheme: "3×12–15", rir: "RIR 1–2", note: "25 kg DB held to chest · 2s pause at bottom" },
+          { id: "hla3", name: "DB Romanian Deadlift", scheme: "3×10–12", rir: "RIR 1–2", note: "Both 25 kg DBs · slow stretch" },
+          { id: "hla4", name: "Band Leg Extension", scheme: "3×15–20", rir: "Failure last set", note: "Anchor band low · lengthened partials to finish" },
+          { id: "hla5", name: "DB / Bodyweight Calf Raise", scheme: "4×15–20", rir: "RIR 1–2", note: "Hold a 25 kg DB · pause and stretch at bottom" },
+          { id: "hla6", name: "Hanging Leg Raise", scheme: "3×10–15", rir: "RIR 1–2", note: "Pull-up bar · slow, no swing", muscle: "core" },
+        ],
+      },
+      upperA: {
+        name: "Upper A",
+        sub: "Push focus · vertical & horizontal",
+        accent: "#2a7de8",
+        exercises: [
+          { id: "hua1", name: "Standing DB Overhead Press", scheme: "4×8–10", rir: "RIR 1–2", note: "25 kg DBs · strict, controlled" },
+          { id: "hua2", name: "DB Floor Press", scheme: "4×10–12", rir: "RIR 1–2", note: "25 kg DBs · pause where elbows touch floor" },
+          { id: "hua3", name: "Band-Resisted Push-up", scheme: "3×12–20", rir: "RIR 1–2", note: "Band over the back · 2s down" },
+          { id: "hua4", name: "DB Lateral Raise", scheme: "3×15–20", rir: "RIR 0–1 last", note: "10 or 17 kg DBs · slow negatives, lengthened bias" },
+          { id: "hua5", name: "Overhead DB Triceps Ext", scheme: "3×12–15", rir: "RIR 0–1 last", note: "Single 17 or 25 kg DB · deep stretch" },
+          { id: "hua6", name: "Band Triceps Pushdown", scheme: "2×15–20", rir: "Failure last set", note: "Burnout to finish" },
+        ],
+      },
+      lowerB: {
+        name: "Lower B",
+        sub: "Posterior chain + conditioning",
+        accent: "#1f9e5a",
+        exercises: [
+          { id: "hlb1", name: "DB Reverse Lunge", scheme: "4×10–12", rir: "RIR 1–2", note: "Per leg · 25 kg DBs · controlled, glute-driven" },
+          { id: "hlb2", name: "Single-Leg DB RDL", scheme: "3×10–12", rir: "RIR 1–2", note: "Per leg · 17 or 25 kg DB · balance + hamstring stretch" },
+          { id: "hlb3", name: "DB Hip Thrust", scheme: "3×12–15", rir: "RIR 1–2", note: "25 kg DB across hips · 2s squeeze at top" },
+          { id: "hlb4", name: "Band Leg Curl", scheme: "3×15–20", rir: "RIR 1–2", note: "Lying · anchor band low · slow negative" },
+          { id: "hlb5", name: "Single-Leg Calf Raise", scheme: "3×15–20", rir: "RIR 0–1 last", note: "Per leg · hold a 25 kg DB · full stretch" },
+          { id: "hcf1", name: "DB Swing", scheme: "5×15", rir: "Explosive · ~30s rest", note: "Conditioning finisher — single 25 kg DB · hips snap", muscle: "cond" },
+        ],
+      },
+      upperB: {
+        name: "Upper B",
+        sub: "Pull focus + conditioning",
+        accent: "#9b51e0",
+        exercises: [
+          { id: "hub1", name: "Pull-up", scheme: "4×6–10", rir: "RIR 1–2", note: "Full hang. Add a 10 kg DB between feet once 10 is easy" },
+          { id: "hub2", name: "DB Bent-Over Row", scheme: "4×10–12", rir: "RIR 1–2", note: "Both 25 kg DBs · squeeze, no torso heave" },
+          { id: "hub3", name: "Chin-up", scheme: "3×8–12", rir: "RIR 1–2", note: "Supinated grip · biceps + lats" },
+          { id: "hub4", name: "Band Face Pull", scheme: "3×15–20", rir: "RIR 1–2", note: "Rear delts + cuff health", muscle: "rear" },
+          { id: "hub5", name: "Incline DB Curl", scheme: "3×10–12", rir: "RIR 1–2", note: "17 kg DBs · lengthened, slow" },
+          { id: "hub6", name: "DB Hammer Curl", scheme: "2×12–15", rir: "RIR 0–1 last", note: "17 kg DBs" },
+          { id: "hcf2", name: "Burpee", scheme: "5×10", rir: "Max intent · ~30s rest", note: "Conditioning finisher — full-body, drive the pace", muscle: "cond" },
+        ],
+      },
+    },
+    order: ["lowerA", "upperA", "lowerB", "upperB"],
+  },
+};
+const MODES = ["gym", "home"];
+
+// every exercise across both modes, keyed by id — for lookups
+const ALL_EX = {};
+MODES.forEach((m) =>
+  PROGRAMS[m].order.forEach((dk) =>
+    PROGRAMS[m].days[dk].exercises.forEach((e) => (ALL_EX[e.id] = e))
+  )
+);
+
+// ============================================================
+// NUTRITION — built from the Iron Body Blueprint:
+//   ~145 g high-quality protein/day to preserve and repair muscle,
+//   carbs concentrated around the training window for power +
+//   recovery rather than fat storage. 70 kg lifter, lean-and-mean
+//   intake. Quantities are starting estimates — weigh and adjust.
+// ============================================================
+const DEFAULT_MEALS = [
+  {
+    id: "m1",
+    name: "Meal 1 — Breakfast",
+    items: [
+      { id: "i1", food: "Whole eggs", qty: "3 large (150 g)", protein: 19, carbs: 1, fat: 15 },
+      { id: "i2", food: "Egg whites", qty: "120 g (4 whites)", protein: 13, carbs: 1, fat: 0 },
+      { id: "i3", food: "Oats, dry", qty: "60 g", protein: 8, carbs: 40, fat: 5 },
+      { id: "i4", food: "Berries", qty: "100 g", protein: 1, carbs: 12, fat: 0 },
+    ],
+  },
+  {
+    id: "m2",
+    name: "Meal 2 — Pre-workout",
+    items: [
+      { id: "i5", food: "Greek yogurt 5%", qty: "200 g", protein: 20, carbs: 8, fat: 10 },
+      { id: "i6", food: "Banana", qty: "1 medium (118 g)", protein: 1, carbs: 27, fat: 0 },
+      { id: "i7", food: "Honey", qty: "1 tbsp (21 g)", protein: 0, carbs: 17, fat: 0 },
+    ],
+  },
+  {
+    id: "m3",
+    name: "Meal 3 — Post-workout",
+    items: [
+      { id: "i8", food: "Chicken breast, cooked", qty: "180 g", protein: 54, carbs: 0, fat: 6 },
+      { id: "i9", food: "White rice, cooked", qty: "250 g", protein: 5, carbs: 70, fat: 1 },
+      { id: "i10", food: "Mixed vegetables", qty: "150 g", protein: 3, carbs: 10, fat: 0 },
+    ],
+  },
+  {
+    id: "m4",
+    name: "Meal 4 — Dinner",
+    items: [
+      { id: "i11", food: "Lean beef mince, cooked", qty: "150 g", protein: 38, carbs: 0, fat: 14 },
+      { id: "i12", food: "Potato / sweet potato", qty: "200 g", protein: 4, carbs: 34, fat: 0 },
+      { id: "i13", food: "Mixed salad", qty: "120 g", protein: 2, carbs: 6, fat: 0 },
+      { id: "i14", food: "Olive oil (dressing)", qty: "1 tbsp (14 g)", protein: 0, carbs: 0, fat: 14 },
+    ],
+  },
+  {
+    id: "m5",
+    name: "Meal 5 — Pre-sleep",
+    items: [
+      { id: "i15", food: "Greek yogurt 5%", qty: "200 g", protein: 20, carbs: 8, fat: 10 },
+      { id: "i16", food: "Almonds", qty: "20 g", protein: 5, carbs: 4, fat: 11 },
+    ],
+  },
+];
+// macro totals for a meal, summed from its ingredients
+const mealMacros = (m) =>
+  m.items.reduce(
+    (a, it) => ({
+      protein: a.protein + (Number(it.protein) || 0),
+      carbs: a.carbs + (Number(it.carbs) || 0),
+      fat: a.fat + (Number(it.fat) || 0),
+    }),
+    { protein: 0, carbs: 0, fat: 0 }
+  );
+const macroKcal = (mc) => mc.protein * 4 + mc.carbs * 4 + mc.fat * 9;
+
+// Targets from the blueprint: ~145 g protein, carbs timed around
+// training, fat moderate. Lean-and-mean intake for a 70 kg lifter.
+const TARGETS = { protein: 145, carbs: 230, fat: 70 };
+TARGETS.kcal = TARGETS.protein * 4 + TARGETS.carbs * 4 + TARGETS.fat * 9;
+
+// parse "4×4–6" -> {low:4, high:6}; "3×15" -> {low:15, high:15}
+const parseReps = (scheme) => {
+  const m = scheme.match(/×\s*(\d+)\s*(?:[–-]\s*(\d+))?/);
+  if (!m) return { low: 8, high: 12 };
+  return { low: +m[1], high: m[2] ? +m[2] : +m[1] };
+};
+
+// Progression hint from prior sessions of the SAME exercise in the
+// SAME mode. Log keys are "mode|exId|date" so gym and home numbers
+// never cross-contaminate. Double-progression on the RIR model:
+// climb reps to the top of the range, then add load.
+function progressionHint(ex, mode, logs, todayK) {
+  const prefix = mode + "|" + ex.id + "|";
+  const dates = Object.keys(logs)
+    .filter((k) => k.startsWith(prefix) && k.split("|")[2] !== todayK && logs[k]?.length)
+    .map((k) => k.split("|")[2])
+    .sort();
+  if (dates.length === 0)
+    return { tone: "info", text: "First logged session here — set a baseline at RIR 1–2." };
+
+  const { high } = parseReps(ex.scheme);
+  const lastSets = logs[prefix + dates[dates.length - 1]];
+  const topW = Math.max(...lastSets.map((s) => Number(s.w) || 0));
+  const topSet = lastSets.find((s) => Number(s.w) === topW) || lastSets[0];
+  const topReps = Number(topSet.r) || 0;
+  const bw = topW === 0; // bodyweight movement logged at 0 kg load
+  const inc = topW >= 60 ? 5 : 2.5;
+
+  // stall check: top weight unchanged across last two sessions
+  if (dates.length >= 2) {
+    const prevSets = logs[prefix + dates[dates.length - 2]];
+    const prevTopW = Math.max(...prevSets.map((s) => Number(s.w) || 0));
+    if (topW === prevTopW && topReps < high)
+      return {
+        tone: "warn",
+        text: bw
+          ? `Stalled at ${topReps} reps. Slow the negative to 3s or add a pause to keep progressing.`
+          : `Stalled 2 sessions at ${topW} kg. Hold the load and grind for ${high} reps.`,
+      };
+  }
+
+  if (topReps >= high)
+    return {
+      tone: "go",
+      text: bw
+        ? `Hit ${topReps} reps clean — add load (DB between the feet) or move to a harder variation.`
+        : `Hit ${topReps} reps @ ${topW} kg — add ${inc} kg, drop to the bottom of the range.`,
+    };
+  if (topReps >= high - 1)
+    return {
+      tone: "info",
+      text: bw
+        ? `${topReps} reps — one more earns a harder progression next time.`
+        : `${topReps} reps @ ${topW} kg — one more rep earns the jump to ${topW + inc} kg.`,
+    };
+  return {
+    tone: "info",
+    text: bw
+      ? `Build toward ${high} clean reps before making it harder.`
+      : `Repeat ${topW} kg — build toward ${high} reps before adding load.`,
+  };
+}
+
+// local-time date key (YYYY-MM-DD) — NOT UTC, so it matches the
+// user's actual calendar day regardless of timezone.
+const dateKey = (d) => {
+  const x = new Date(d);
+  x.setMinutes(x.getMinutes() - x.getTimezoneOffset());
+  return x.toISOString().slice(0, 10);
+};
+const todayKey = () => dateKey(new Date());
+const fmtDate = (k) =>
+  new Date(k + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+
+// ============================================================
+// STYLES
+// ============================================================
+const C = {
+  bg: "#0c0d0e",
+  panel: "#16181a",
+  panel2: "#1e2123",
+  line: "#2c2f33",
+  ink: "#eef0f2",
+  mute: "#828a92",
+  gold: "#e8a13a",
+  teal: "#3fb6c4",
+};
+// the accent for the currently-selected mode (gym=gold, home=teal)
+const modeAccent = (mode) => PROGRAMS[mode].accent;
+
+function App() {
+  const [tab, setTab] = useState("home");
+  const [mode, setMode] = useState("gym"); // "gym" | "home"
+  const [dayKey, setDayKey] = useState("lowerA");
+  const [logs, setLogs] = useState({}); // { "mode|exId|date": [{w,r}] }
+  const [meals, setMeals] = useState(DEFAULT_MEALS);
+  const [mealDone, setMealDone] = useState({}); // { "mealId|date": true }
+  const [restLen, setRestLen] = useState(150); // seconds
+  const [restEnd, setRestEnd] = useState(null); // timestamp ms when rest ends
+  const [sessions, setSessions] = useState([]); // [{id,date,mode,dayKey,...}]
+  const [weights, setWeights] = useState({}); // { "YYYY-MM-DD": number }
+  const [loaded, setLoaded] = useState(false);
+
+  // ---- load persisted state ----
+  // NOTE: storage key is "ironbody-state-v1" — deliberately distinct
+  // from the Iron Ledger app so the two never share data.
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await window.storage.get("ironbody-state-v1");
+        if (r && r.value) {
+          const s = JSON.parse(r.value);
+          setLogs(s.logs || {});
+          setMeals(s.meals || DEFAULT_MEALS);
+          setMealDone(s.mealDone || {});
+          if (s.mode && MODES.includes(s.mode)) setMode(s.mode);
+          if (s.dayKey) setDayKey(s.dayKey);
+          if (s.restLen) setRestLen(s.restLen);
+          setSessions(s.sessions || []);
+          setWeights(s.weights || {});
+        }
+      } catch (e) {
+        /* first run — nothing stored */
+      }
+      setLoaded(true);
+    })();
+  }, []);
+
+  // ---- persist on change ----
+  const persist = useCallback(async (next) => {
+    try {
+      await window.storage.set("ironbody-state-v1", JSON.stringify(next));
+    } catch (e) {
+      console.error("save failed", e);
+    }
+  }, []);
+  useEffect(() => {
+    if (loaded)
+      persist({ logs, meals, mealDone, mode, dayKey, restLen, sessions, weights });
+  }, [logs, meals, mealDone, mode, dayKey, restLen, sessions, weights, loaded, persist]);
+
+  // ---- backup: export all data to a file the user keeps ----
+  const exportData = () => {
+    const blob = {
+      _app: "iron-body",
+      _version: 1,
+      _exported: new Date().toISOString(),
+      logs,
+      meals,
+      mealDone,
+      mode,
+      dayKey,
+      restLen,
+      sessions,
+      weights,
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(blob, null, 2)], { type: "application/json" })
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `iron-body-backup-${todayKey()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  // ---- backup: import data from a previously exported file ----
+  const importData = (file, onResult) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const b = JSON.parse(ev.target.result);
+        if (b._app !== "iron-body") throw new Error("Not an Iron Body backup file");
+        if (b.logs) setLogs(b.logs);
+        if (b.meals) setMeals(b.meals);
+        if (b.mealDone) setMealDone(b.mealDone);
+        if (b.mode && MODES.includes(b.mode)) setMode(b.mode);
+        if (b.dayKey) setDayKey(b.dayKey);
+        if (b.restLen) setRestLen(b.restLen);
+        if (b.sessions) setSessions(b.sessions);
+        if (b.weights) setWeights(b.weights);
+        onResult(true, `Restored backup from ${b._exported ? b._exported.slice(0, 10) : "file"}`);
+      } catch (e) {
+        onResult(false, e.message || "Couldn't read that file");
+      }
+    };
+    reader.onerror = () => onResult(false, "Couldn't read that file");
+    reader.readAsText(file);
+  };
+
+  if (!loaded)
+    return (
+      <div style={{ ...wrap, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <span style={{ color: C.mute, fontFamily: "Georgia, serif" }}>Loading…</span>
+      </div>
+    );
+
+  return (
+    <div style={wrap}>
+      <style>{`
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        input { outline: none; }
+        @keyframes rise { from { opacity:0; transform: translateY(8px);} to {opacity:1; transform:none;} }
+        .card { animation: rise .35s ease both; }
+        ::-webkit-scrollbar { width: 0; }
+      `}</style>
+
+      <header style={head}>
+        <div>
+          <div style={{ fontSize: 11, letterSpacing: 3, color: C.gold, fontWeight: 700 }}>
+            IRON BODY BLUEPRINT
+          </div>
+          <h1 style={h1}>Iron Body</h1>
+        </div>
+        <div style={{ textAlign: "right", fontFamily: "Georgia, serif" }}>
+          <div style={{ fontSize: 13, color: C.ink }}>{fmtDate(todayKey())}</div>
+          <div style={{ fontSize: 11, color: C.mute }}>4-day · Upper / Lower</div>
+        </div>
+      </header>
+
+      <nav style={nav}>
+        {[
+          ["home", "Home"],
+          ["train", "Train"],
+          ["meals", "Meals"],
+          ["body", "Body"],
+          ["progress", "Lifts"],
+          ["history", "History"],
+        ].map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} style={tabBtn(tab === k)}>
+            {l}
+          </button>
+        ))}
+      </nav>
+
+      <main style={{ padding: "0 16px 40px" }}>
+        {tab === "home" && (
+          <HomeView
+            sessions={sessions}
+            weights={weights}
+            logs={logs}
+            mode={mode}
+            dayKey={dayKey}
+            setTab={setTab}
+            exportData={exportData}
+            importData={importData}
+          />
+        )}
+        {tab === "train" && (
+          <TrainView
+            mode={mode}
+            setMode={setMode}
+            dayKey={dayKey}
+            setDayKey={setDayKey}
+            logs={logs}
+            setLogs={setLogs}
+            restLen={restLen}
+            setRestLen={setRestLen}
+            restEnd={restEnd}
+            setRestEnd={setRestEnd}
+            sessions={sessions}
+            setSessions={setSessions}
+            setTab={setTab}
+          />
+        )}
+        {tab === "meals" && (
+          <MealView meals={meals} setMeals={setMeals} mealDone={mealDone} setMealDone={setMealDone} />
+        )}
+        {tab === "body" && <BodyView weights={weights} setWeights={setWeights} />}
+        {tab === "progress" && <ProgressView logs={logs} />}
+        {tab === "history" && <HistoryView sessions={sessions} setSessions={setSessions} />}
+      </main>
+    </div>
+  );
+}
+
+// ============================================================
+// REST TIMER — sticky countdown, auto-starts when a set is logged.
+// Visual only (browser tabs can't reliably play sound): big
+// countdown + color flip + "REST DONE" state.
+// ============================================================
+function RestTimer({ restLen, setRestLen, restEnd, setRestEnd, accent }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!restEnd) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [restEnd]);
+
+  const PRESETS = [
+    [60, "1:00"],
+    [90, "1:30"],
+    [120, "2:00"],
+    [150, "2:30"],
+    [180, "3:00"],
+  ];
+
+  if (!restEnd) {
+    return (
+      <div style={restWrap}>
+        <span style={{ fontSize: 11, color: C.mute, fontWeight: 700, letterSpacing: 1 }}>REST</span>
+        <div style={{ display: "flex", gap: 4, flex: 1, justifyContent: "flex-end" }}>
+          {PRESETS.map(([s, l]) => (
+            <button
+              key={s}
+              onClick={() => setRestLen(s)}
+              style={{
+                padding: "5px 8px",
+                borderRadius: 6,
+                border: `1px solid ${restLen === s ? accent : C.line}`,
+                background: restLen === s ? accent : "transparent",
+                color: restLen === s ? "#0c0d0e" : C.mute,
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <button
+          onClick={() => setRestEnd(Date.now() + restLen * 1000)}
+          style={{ ...restAction, background: accent }}
+        >
+          Start
+        </button>
+      </div>
+    );
+  }
+
+  const remain = Math.max(0, Math.round((restEnd - now) / 1000));
+  const done = remain === 0;
+  const mm = Math.floor(remain / 60);
+  const ss = String(remain % 60).padStart(2, "0");
+  const pct = Math.min(100, ((restLen * 1000 - (restEnd - now)) / (restLen * 1000)) * 100);
+
+  return (
+    <div style={{ ...restWrap, background: done ? "#1f9e5a" : C.panel2, borderColor: done ? "#1f9e5a" : accent }}>
+      <div style={{ flex: 1 }}>
+        <div
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: 26,
+            fontWeight: 700,
+            color: done ? "#0c0d0e" : C.ink,
+            lineHeight: 1,
+          }}
+        >
+          {done ? "REST DONE" : `${mm}:${ss}`}
+        </div>
+        {!done && (
+          <div style={{ height: 4, background: C.line, borderRadius: 2, marginTop: 6, overflow: "hidden" }}>
+            <div style={{ height: "100%", width: pct + "%", background: accent, transition: "width .25s" }} />
+          </div>
+        )}
+      </div>
+      {!done && (
+        <button
+          onClick={() => setRestEnd(restEnd + 30000)}
+          style={{ ...restAction, background: "transparent", border: `1px solid ${C.line}`, color: C.ink }}
+        >
+          +30s
+        </button>
+      )}
+      <button
+        onClick={() => setRestEnd(null)}
+        style={{ ...restAction, background: done ? "#0c0d0e" : accent, color: done ? C.ink : "#0c0d0e" }}
+      >
+        {done ? "Clear" : "Skip"}
+      </button>
+    </div>
+  );
+}
+
+// ============================================================
+// TRAIN — mode switch (gym/home) + day picker + exercise cards
+// ============================================================
+function TrainView({
+  mode,
+  setMode,
+  dayKey,
+  setDayKey,
+  logs,
+  setLogs,
+  restLen,
+  setRestLen,
+  restEnd,
+  setRestEnd,
+  sessions,
+  setSessions,
+  setTab,
+}) {
+  const program = PROGRAMS[mode];
+  // a day key might not exist if data is odd — clamp to a valid one
+  const safeDayKey = program.days[dayKey] ? dayKey : program.order[0];
+  const day = program.days[safeDayKey];
+  const exercises = day.exercises;
+  const accent = modeAccent(mode);
+  const startRest = () => setRestEnd(Date.now() + restLen * 1000);
+  const [summary, setSummary] = useState(null);
+
+  // switching mode keeps the same day slot (lowerA stays lowerA)
+  const switchMode = (m) => {
+    setMode(m);
+    if (!PROGRAMS[m].days[dayKey]) setDayKey(PROGRAMS[m].order[0]);
+  };
+
+  // sets logged today for THIS mode + day's exercises
+  // log key shape: "mode|exId|date"
+  const todayWork = exercises
+    .map((ex) => ({ ex, sets: logs[mode + "|" + ex.id + "|" + todayKey()] || [] }))
+    .filter((x) => x.sets.length > 0);
+  const totalSets = todayWork.reduce((a, x) => a + x.sets.length, 0);
+  const totalVol = todayWork.reduce(
+    (a, x) => a + x.sets.reduce((b, s) => b + (Number(s.w) || 0) * (Number(s.r) || 0), 0),
+    0
+  );
+
+  const finishWorkout = () => {
+    if (totalSets === 0) return;
+    const session = {
+      id: mode + "|" + safeDayKey + "|" + todayKey() + "|" + Date.now(),
+      date: todayKey(),
+      mode,
+      dayKey: safeDayKey,
+      dayName: day.name,
+      modeLabel: program.label,
+      volume: totalVol,
+      setCount: totalSets,
+      exercises: todayWork.map((x) => ({ id: x.ex.id, name: x.ex.name, sets: x.sets })),
+    };
+    // replace any existing session for same mode+day+date, else prepend
+    setSessions((S) => [
+      session,
+      ...S.filter((z) => !(z.date === session.date && z.dayKey === safeDayKey && z.mode === mode)),
+    ]);
+    setSummary(session);
+  };
+
+  if (summary)
+    return (
+      <SessionSummary
+        session={summary}
+        sessions={sessions}
+        onClose={() => setSummary(null)}
+        goHistory={() => {
+          setSummary(null);
+          setTab("history");
+        }}
+      />
+    );
+
+  return (
+    <div>
+      {/* MODE SWITCH — gym vs home */}
+      <div style={{ display: "flex", gap: 6, padding: "14px 0 4px" }}>
+        {MODES.map((m) => {
+          const on = mode === m;
+          const a = modeAccent(m);
+          return (
+            <button
+              key={m}
+              onClick={() => switchMode(m)}
+              style={{
+                flex: 1,
+                padding: "12px 8px",
+                borderRadius: 11,
+                border: `1.5px solid ${on ? a : C.line}`,
+                background: on ? a : C.panel,
+                color: on ? "#0c0d0e" : C.mute,
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: 0.5 }}>
+                {m === "gym" ? "At the Gym" : "At Home"}
+              </div>
+              <div
+                style={{
+                  fontSize: 10,
+                  fontWeight: 600,
+                  marginTop: 1,
+                  color: on ? "#0c0d0e" : C.mute,
+                  opacity: on ? 0.75 : 1,
+                }}
+              >
+                {m === "gym" ? "Full gym · barbells & machines" : "Dumbbells · bar · bands"}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 10.5, color: C.mute, lineHeight: 1.5, padding: "2px 2px 0" }}>
+        Pick wherever you're training today. Each mode keeps its own progression — a
+        missed gym day just becomes a home day, no streak lost.
+      </div>
+
+      {/* DAY PICKER */}
+      <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "14px 0" }}>
+        {program.order.map((k) => {
+          const on = safeDayKey === k;
+          return (
+            <button
+              key={k}
+              onClick={() => setDayKey(k)}
+              style={{
+                flex: "0 0 auto",
+                padding: "8px 14px",
+                borderRadius: 999,
+                border: `1px solid ${on ? program.days[k].accent : C.line}`,
+                background: on ? program.days[k].accent : "transparent",
+                color: on ? "#0c0d0e" : C.mute,
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+            >
+              {program.days[k].name}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ position: "sticky", top: 52, zIndex: 9, paddingBottom: 4 }}>
+        <RestTimer
+          restLen={restLen}
+          setRestLen={setRestLen}
+          restEnd={restEnd}
+          setRestEnd={setRestEnd}
+          accent={accent}
+        />
+      </div>
+
+      <div className="card" style={{ marginBottom: 6 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <div style={{ fontFamily: "Georgia, serif", fontSize: 22, color: C.ink }}>{day.name}</div>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1, color: accent }}>
+            {program.label.toUpperCase()} MODE
+          </div>
+        </div>
+        <div style={{ fontSize: 12, color: C.mute, marginBottom: 4 }}>{day.sub}</div>
+        <div style={{ height: 2, background: day.accent, width: 46, marginBottom: 14 }} />
+      </div>
+
+      {exercises.map((ex) => (
+        <ExerciseCard
+          key={ex.id}
+          ex={ex}
+          mode={mode}
+          accent={ex.muscle === "cond" ? accent : day.accent}
+          logs={logs}
+          setLogs={setLogs}
+          isFinisher={ex.muscle === "cond"}
+          startRest={startRest}
+        />
+      ))}
+
+      <div className="card" style={{ ...card, marginTop: 6, textAlign: "center" }}>
+        {totalSets > 0 ? (
+          <>
+            <div style={{ fontSize: 12, color: C.mute, marginBottom: 10 }}>
+              {totalSets} sets · {totalVol.toLocaleString()} kg total volume logged today
+            </div>
+            <button
+              onClick={finishWorkout}
+              style={{
+                width: "100%",
+                padding: "13px",
+                borderRadius: 10,
+                border: "none",
+                background: day.accent,
+                color: "#0c0d0e",
+                fontWeight: 800,
+                fontSize: 15,
+                cursor: "pointer",
+              }}
+            >
+              Finish Workout & Save
+            </button>
+          </>
+        ) : (
+          <div style={{ fontSize: 12, color: C.mute }}>
+            Log at least one set to finish and save this workout.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// SESSION SUMMARY — shown right after Finish Workout. Per-lift
+// progression suggestion vs the most recent prior session of the
+// same mode + day, using the RIR double-progression model.
+// ============================================================
+function SessionSummary({ session, sessions, onClose, goHistory }) {
+  const prior = sessions
+    .filter((s) => s.mode === session.mode && s.dayKey === session.dayKey && s.date < session.date)
+    .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+
+  const topOf = (sets) => Math.max(...sets.map((s) => Number(s.w) || 0));
+  const repsAtTop = (sets) => {
+    const t = topOf(sets);
+    return Number((sets.find((s) => Number(s.w) === t) || sets[0]).r) || 0;
+  };
+
+  const rows = session.exercises.map((ex) => {
+    const meta = ALL_EX[ex.id];
+    const high = meta ? parseReps(meta.scheme).high : 12;
+    const topW = topOf(ex.sets);
+    const topR = repsAtTop(ex.sets);
+    const bw = topW === 0;
+    const inc = topW >= 60 ? 5 : 2.5;
+    const priorEx = prior?.exercises.find((p) => p.id === ex.id);
+
+    let tone = "info",
+      text;
+    if (topR >= high)
+      (tone = "go"),
+        (text = bw
+          ? `Add load or a harder variation next ${session.dayName}.`
+          : `Add ${inc} kg next ${session.dayName} → ${topW + inc} kg, aim bottom of range.`);
+    else if (topR >= high - 1)
+      text = bw
+        ? `One more rep earns a harder progression.`
+        : `One more rep earns the jump to ${topW + inc} kg.`;
+    else text = bw ? `Build toward ${high} clean reps.` : `Repeat ${topW} kg, build toward ${high} reps.`;
+
+    let delta = null;
+    if (priorEx) {
+      const pW = topOf(priorEx.sets);
+      if (topW > pW) delta = { tone: "go", t: `▲ +${(topW - pW).toFixed(1)} kg vs last` };
+      else if (topW < pW) delta = { tone: "warn", t: `▼ ${(topW - pW).toFixed(1)} kg vs last` };
+      else delta = { tone: "info", t: `= same load as last` };
+    }
+    return { ex, topW, topR, tone, text, delta };
+  });
+
+  return (
+    <div style={{ paddingTop: 16 }}>
+      <div className="card" style={{ ...card, padding: 18, textAlign: "center" }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: "#1f9e5a", fontWeight: 800 }}>
+          WORKOUT SAVED
+        </div>
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 24, color: C.ink, marginTop: 4 }}>
+          {session.modeLabel} · {session.dayName}
+        </div>
+        <div style={{ fontSize: 12, color: C.mute }}>{fmtDate(session.date)}</div>
+        <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+          <SummaryStat label="Sets" val={session.setCount} />
+          <SummaryStat label="Volume" val={session.volume.toLocaleString() + " kg"} />
+          <SummaryStat
+            label="vs Last"
+            val={
+              prior
+                ? (session.volume - prior.volume >= 0 ? "+" : "") +
+                  (session.volume - prior.volume).toLocaleString()
+                : "—"
+            }
+          />
+        </div>
+      </div>
+
+      <div style={{ fontSize: 11, letterSpacing: 2, color: C.mute, margin: "16px 0 8px", fontWeight: 700 }}>
+        NEXT-SESSION PROGRESSION
+      </div>
+
+      {rows.map((row) => (
+        <div key={row.ex.id} className="card" style={card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <span style={{ fontWeight: 700, color: C.ink, fontSize: 14 }}>{row.ex.name}</span>
+            <span style={{ fontSize: 12, color: C.mute }}>
+              top {row.topW} kg × {row.topR}
+            </span>
+          </div>
+          {row.delta && (
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                marginTop: 3,
+                color:
+                  row.delta.tone === "go" ? "#1f9e5a" : row.delta.tone === "warn" ? "#e8512a" : C.mute,
+              }}
+            >
+              {row.delta.t}
+            </div>
+          )}
+          <div style={hintBox(row.tone)}>
+            <span style={{ fontWeight: 800, marginRight: 6 }}>{row.tone === "go" ? "▲" : "›"}</span>
+            {row.text}
+          </div>
+        </div>
+      ))}
+
+      {!prior && (
+        <div style={{ ...card, fontSize: 12, color: C.mute }}>
+          First logged {session.modeLabel} {session.dayName}. Next time, this compares
+          against it for session-over-session progression.
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button onClick={goHistory} style={{ ...restAction, flex: 1, background: C.gold, padding: 13 }}>
+          View History
+        </button>
+        <button
+          onClick={onClose}
+          style={{
+            ...restAction,
+            flex: 1,
+            background: "transparent",
+            border: `1px solid ${C.line}`,
+            color: C.ink,
+            padding: 13,
+          }}
+        >
+          Back to Training
+        </button>
+      </div>
+    </div>
+  );
+}
+function SummaryStat({ label, val }) {
+  return (
+    <div style={{ flex: 1, background: C.panel2, borderRadius: 8, padding: "10px 6px" }}>
+      <div style={{ fontFamily: "Georgia, serif", fontSize: 17, color: C.ink, fontWeight: 700 }}>
+        {val}
+      </div>
+      <div style={{ fontSize: 9, color: C.mute, textTransform: "uppercase", letterSpacing: 1 }}>
+        {label}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// EXERCISE CARD — per-set logging, last-session reference,
+// progression hint, repeat-last, auto rest timer.
+// ============================================================
+function ExerciseCard({ ex, mode, accent, logs, setLogs, isFinisher, startRest }) {
+  const key = mode + "|" + ex.id + "|" + todayKey();
+  const sets = logs[key] || [];
+  const [w, setW] = useState("");
+  const [r, setR] = useState("");
+  const [flash, setFlash] = useState(false);
+
+  // last session for reference — most recent non-today entry, same mode
+  const prefix = mode + "|" + ex.id + "|";
+  const prev = Object.keys(logs)
+    .filter((k) => k.startsWith(prefix) && k !== key && logs[k]?.length)
+    .sort()
+    .pop();
+  const prevSets = prev ? logs[prev] : null;
+  const hint = progressionHint(ex, mode, logs, todayKey());
+
+  const commit = (weight, reps) => {
+    setLogs((L) => ({
+      ...L,
+      [key]: [...(L[key] || []), { w: String(weight || "0"), r: String(reps || "0") }],
+    }));
+    setFlash(true);
+    setTimeout(() => setFlash(false), 450);
+    if (startRest) startRest();
+  };
+  const addSet = () => {
+    if (!w && !r) return;
+    commit(w, r);
+    setW("");
+    setR("");
+  };
+  const repeatLast = () => {
+    const ref = sets.length ? sets[sets.length - 1] : prevSets ? prevSets[prevSets.length - 1] : null;
+    if (ref) commit(ref.w, ref.r);
+  };
+  const delSet = (i) => setLogs((L) => ({ ...L, [key]: L[key].filter((_, idx) => idx !== i) }));
+
+  return (
+    <div className="card" style={{ ...card, ...(isFinisher ? { borderLeft: `3px solid ${accent}` } : {}) }}>
+      {isFinisher && (
+        <div style={{ fontSize: 9, letterSpacing: 1.5, color: accent, fontWeight: 800, marginBottom: 4 }}>
+          ✦ CONDITIONING FINISHER
+        </div>
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.ink }}>{ex.name}</div>
+        <div style={{ fontSize: 12, color: accent, fontWeight: 700 }}>{ex.scheme}</div>
+      </div>
+      <div style={{ fontSize: 11, color: C.mute, marginTop: 2 }}>
+        {ex.rir}
+        {ex.note ? ` · ${ex.note}` : ""}
+      </div>
+
+      {prevSets && (
+        <div style={{ fontSize: 11, color: C.mute, marginTop: 8 }}>
+          Last: {prevSets.map((s) => `${s.w}×${s.r}`).join("  ·  ")}
+        </div>
+      )}
+
+      <div style={hintBox(hint.tone)}>
+        <span style={{ fontWeight: 800, marginRight: 6 }}>
+          {hint.tone === "go" ? "▲" : hint.tone === "warn" ? "■" : "›"}
+        </span>
+        {hint.text}
+      </div>
+
+      {sets.length > 0 && (
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 10, color: C.mute, letterSpacing: 1, fontWeight: 700 }}>
+            {sets.length} SET{sets.length > 1 ? "S" : ""} LOGGED TODAY
+          </div>
+          {sets.map((s, i) => (
+            <div
+              key={i}
+              style={{
+                ...setRow,
+                ...(flash && i === sets.length - 1
+                  ? { background: accent + "33", border: `1px solid ${accent}` }
+                  : {}),
+              }}
+            >
+              <span style={{ color: C.mute, fontSize: 12, width: 42 }}>Set {i + 1}</span>
+              <span style={{ color: C.ink, fontWeight: 700 }}>
+                {s.w} kg × {s.r}
+              </span>
+              <button onClick={() => delSet(i)} style={xBtn}>
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <input
+          value={w}
+          onChange={(e) => setW(e.target.value)}
+          placeholder="kg"
+          inputMode="decimal"
+          style={inp}
+        />
+        <input
+          value={r}
+          onChange={(e) => setR(e.target.value)}
+          placeholder="reps"
+          inputMode="numeric"
+          style={inp}
+        />
+        <button onClick={addSet} style={{ ...addBtn, background: accent }}>
+          Log Set
+        </button>
+      </div>
+
+      {(sets.length > 0 || prevSets) && (
+        <button onClick={repeatLast} style={repeatBtn}>
+          + Repeat last set{" "}
+          {(() => {
+            const ref = sets.length ? sets[sets.length - 1] : prevSets[prevSets.length - 1];
+            return ref ? `(${ref.w} kg × ${ref.r})` : "";
+          })()}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// HISTORY — list of saved sessions, expandable, with volume chart
+// ============================================================
+function HistoryView({ sessions, setSessions }) {
+  const [open, setOpen] = useState(null);
+
+  if (sessions.length === 0)
+    return (
+      <div style={{ ...card, marginTop: 20, textAlign: "center", color: C.mute }}>
+        No saved workouts yet. Finish a workout on the Train tab and it lands here.
+      </div>
+    );
+
+  const del = (id) => setSessions((S) => S.filter((s) => s.id !== id));
+
+  const chron = sessions.slice().reverse().slice(-12);
+  const maxV = Math.max(...chron.map((s) => s.volume), 1);
+  const barColor = (s) =>
+    PROGRAMS[s.mode]?.days[s.dayKey]?.accent || modeAccent(s.mode) || C.gold;
+
+  return (
+    <div style={{ paddingTop: 14 }}>
+      <div className="card" style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.gold, fontWeight: 700 }}>
+          SESSION VOLUME · LAST {chron.length}
+        </div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 5, height: 110, marginTop: 12 }}>
+          {chron.map((s) => (
+            <div key={s.id} style={{ flex: 1, textAlign: "center" }}>
+              <div
+                style={{
+                  height: (s.volume / maxV) * 88,
+                  background: barColor(s),
+                  borderRadius: "3px 3px 0 0",
+                  minHeight: 3,
+                }}
+              />
+              <div style={{ fontSize: 8, color: C.mute, marginTop: 3 }}>
+                {fmtDate(s.date).split(",")[0].slice(0, 3)}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ fontSize: 10, color: C.mute, marginTop: 8 }}>
+          Bar color = training day. Gym and home sessions both count.
+        </div>
+      </div>
+
+      <div style={{ fontSize: 11, letterSpacing: 2, color: C.mute, margin: "16px 0 8px", fontWeight: 700 }}>
+        {sessions.length} SAVED WORKOUT{sessions.length > 1 ? "S" : ""}
+      </div>
+
+      {sessions.map((s) => (
+        <div key={s.id} className="card" style={card}>
+          <div
+            onClick={() => setOpen(open === s.id ? null : s.id)}
+            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}
+          >
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                <span style={{ fontWeight: 700, color: C.ink, fontSize: 14 }}>{s.dayName}</span>
+                <span
+                  style={{
+                    fontSize: 9,
+                    fontWeight: 800,
+                    letterSpacing: 1,
+                    padding: "2px 7px",
+                    borderRadius: 999,
+                    background: modeAccent(s.mode) + "26",
+                    color: modeAccent(s.mode),
+                  }}
+                >
+                  {(s.modeLabel || s.mode).toUpperCase()}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: C.mute, marginTop: 2 }}>{fmtDate(s.date)}</div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: 13, color: C.ink, fontWeight: 700 }}>
+                {s.volume.toLocaleString()} kg
+              </div>
+              <div style={{ fontSize: 10, color: C.mute }}>
+                {s.setCount} sets · {open === s.id ? "▲" : "▼"}
+              </div>
+            </div>
+          </div>
+
+          {open === s.id && (
+            <div style={{ marginTop: 10, borderTop: `1px solid ${C.line}`, paddingTop: 10 }}>
+              {s.exercises.map((ex) => (
+                <div key={ex.id} style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, color: C.ink, fontWeight: 700 }}>{ex.name}</div>
+                  <div style={{ fontSize: 11, color: C.mute, marginTop: 2 }}>
+                    {ex.sets.map((st) => `${st.w}×${st.r}`).join("   ·   ")}
+                  </div>
+                </div>
+              ))}
+              <button
+                onClick={() => del(s.id)}
+                style={{
+                  marginTop: 4,
+                  padding: "6px 12px",
+                  borderRadius: 7,
+                  border: `1px solid ${C.line}`,
+                  background: "transparent",
+                  color: "#e8512a",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Delete session
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ============================================================
+// HOME — dashboard: streak, next workout, weight, backup
+// ============================================================
+function HomeView({ sessions, weights, logs, mode, dayKey, setTab, exportData, importData }) {
+  const [backupMsg, setBackupMsg] = useState(null);
+
+  // training streak: consecutive days back from today with a saved session
+  const sessionDates = new Set(sessions.map((s) => s.date));
+  let streak = 0;
+  const d = new Date();
+  if (!sessionDates.has(dateKey(d))) d.setDate(d.getDate() - 1);
+  while (sessionDates.has(dateKey(d))) {
+    streak++;
+    d.setDate(d.getDate() - 1);
+  }
+
+  const wKeys = Object.keys(weights).sort();
+  const latestW = wKeys.length ? weights[wKeys[wKeys.length - 1]] : null;
+  const firstW = wKeys.length ? weights[wKeys[0]] : null;
+
+  // next workout = next day slot in rotation after the last saved session.
+  // rotation is mode-agnostic (the 4-day Upper/Lower order is shared), so
+  // the suggestion holds whether the last session was gym or home.
+  const lastSession = sessions[0];
+  let nextMode = mode;
+  let nextDayKey = dayKey;
+  if (lastSession) {
+    const order = PROGRAMS[lastSession.mode].order;
+    const idx = order.indexOf(lastSession.dayKey);
+    nextDayKey = order[(idx + 1) % order.length];
+    nextMode = lastSession.mode;
+  }
+  const nextDay = PROGRAMS[nextMode].days[nextDayKey] || PROGRAMS[nextMode].days[PROGRAMS[nextMode].order[0]];
+
+  const todaySets = Object.keys(logs)
+    .filter((k) => k.endsWith("|" + todayKey()))
+    .reduce((a, k) => a + logs[k].length, 0);
+
+  return (
+    <div style={{ paddingTop: 16 }}>
+      <div className="card" style={{ ...card, padding: 18 }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.gold, fontWeight: 800 }}>
+          {streak > 0 ? `${streak}-DAY TRAINING STREAK 🔥` : "START YOUR STREAK"}
+        </div>
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 22, color: C.ink, marginTop: 4 }}>
+          Density, Definition & Power
+        </div>
+        <div style={{ fontSize: 12, color: C.mute }}>{fmtDate(todayKey())}</div>
+      </div>
+
+      <div
+        className="card"
+        style={{ ...card, cursor: "pointer", borderLeft: `3px solid ${nextDay.accent}` }}
+        onClick={() => setTab("train")}
+      >
+        <div style={{ fontSize: 11, letterSpacing: 1.5, color: C.mute, fontWeight: 700 }}>
+          SUGGESTED NEXT WORKOUT ›
+        </div>
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 20, color: C.ink, marginTop: 4 }}>
+          {nextDay.name} — {nextDay.sub}
+        </div>
+        <div style={{ fontSize: 11, color: C.mute, marginTop: 2 }}>
+          {todaySets > 0
+            ? `${todaySets} sets logged today`
+            : "Tap to train — switch gym / home at the top"}
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 10 }}>
+        <div className="card" style={{ ...card, flex: 1, cursor: "pointer" }} onClick={() => setTab("body")}>
+          <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.mute, fontWeight: 700 }}>WEIGHT</div>
+          <div style={{ fontFamily: "Georgia, serif", fontSize: 26, color: C.ink, fontWeight: 700 }}>
+            {latestW != null ? latestW : "—"}
+            <span style={{ fontSize: 13, color: C.mute }}> kg</span>
+          </div>
+          <div style={{ fontSize: 10, color: C.mute }}>
+            {latestW != null && firstW != null && wKeys.length > 1
+              ? `${latestW - firstW >= 0 ? "+" : ""}${(latestW - firstW).toFixed(1)} kg logged`
+              : "Tap to log today"}
+          </div>
+        </div>
+        <div className="card" style={{ ...card, flex: 1, cursor: "pointer" }} onClick={() => setTab("history")}>
+          <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.mute, fontWeight: 700 }}>WORKOUTS</div>
+          <div style={{ fontFamily: "Georgia, serif", fontSize: 26, color: C.ink, fontWeight: 700 }}>
+            {sessions.length}
+          </div>
+          <div style={{ fontSize: 10, color: C.mute }}>saved · tap for history</div>
+        </div>
+      </div>
+
+      <div className="card" style={{ ...card, fontSize: 11.5, color: C.mute, lineHeight: 1.6 }}>
+        4 days a week — train Upper / Lower wherever you are. Heavy compounds in the
+        3–6 range for dense, hard muscle. Always start with a 5–10 min dynamic warm-up
+        and chase 7–8 hours of sleep so the body rebuilds.
+      </div>
+
+      <div className="card" style={{ ...card, padding: 16, border: `1px solid ${C.gold}55` }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.gold, fontWeight: 800 }}>
+          ⚑ BACKUP YOUR DATA
+        </div>
+        <div style={{ fontSize: 11.5, color: C.mute, lineHeight: 1.6, margin: "6px 0 12px" }}>
+          App storage can reset when the browser clears data. Export saves everything to a
+          file on your phone. If data ever wipes, import that file to restore it. Do this
+          after each session.
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={() => {
+              exportData();
+              setBackupMsg({ ok: true, text: "Backup file downloaded — keep it safe." });
+            }}
+            style={{
+              flex: 1,
+              padding: "12px",
+              borderRadius: 9,
+              border: "none",
+              background: C.gold,
+              color: "#0c0d0e",
+              fontWeight: 800,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            Export
+          </button>
+          <label
+            style={{
+              flex: 1,
+              padding: "12px",
+              borderRadius: 9,
+              border: `1px solid ${C.line}`,
+              background: "transparent",
+              color: C.ink,
+              fontWeight: 800,
+              fontSize: 13,
+              textAlign: "center",
+              cursor: "pointer",
+            }}
+          >
+            Import
+            <input
+              type="file"
+              accept="application/json,.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files && e.target.files[0];
+                if (f) importData(f, (ok, text) => setBackupMsg({ ok, text }));
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+        {backupMsg && (
+          <div
+            style={{
+              fontSize: 11.5,
+              fontWeight: 700,
+              marginTop: 10,
+              color: backupMsg.ok ? "#1f9e5a" : "#e8512a",
+            }}
+          >
+            {backupMsg.text}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// BODY — daily weight log + trend
+// ============================================================
+function BodyView({ weights, setWeights }) {
+  const [wInput, setWInput] = useState(weights[todayKey()] != null ? String(weights[todayKey()]) : "");
+  const [err, setErr] = useState("");
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (weights[todayKey()] != null) setWInput(String(weights[todayKey()]));
+  }, [weights]);
+
+  const saveWeight = () => {
+    const v = parseFloat(wInput);
+    if (!v || v < 30 || v > 300) {
+      setErr("Enter a weight between 30–300 kg");
+      return;
+    }
+    setErr("");
+    setWeights((W) => ({ ...W, [todayKey()]: Math.round(v * 10) / 10 }));
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
+  };
+
+  const wKeys = Object.keys(weights).sort();
+  const series = wKeys.map((k) => ({ d: k, v: weights[k] }));
+  const trend = series.map((pt, i) => {
+    const win = series.slice(Math.max(0, i - 6), i + 1);
+    return win.reduce((a, x) => a + x.v, 0) / win.length;
+  });
+
+  const maxV = series.length ? Math.max(...series.map((s) => s.v)) : 1;
+  const minV = series.length ? Math.min(...series.map((s) => s.v)) : 0;
+  const span = maxV - minV || 1;
+
+  return (
+    <div style={{ paddingTop: 16 }}>
+      <div className="card" style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.gold, fontWeight: 700 }}>
+          LOG TODAY'S WEIGHT
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          <input
+            value={wInput}
+            onChange={(e) => setWInput(e.target.value)}
+            placeholder="kg"
+            inputMode="decimal"
+            style={{ ...inp, flex: 1, fontSize: 18 }}
+          />
+          <button onClick={saveWeight} style={{ ...addBtn, flex: "0 0 110px", background: C.gold }}>
+            {weights[todayKey()] != null ? "Update" : "Save"}
+          </button>
+        </div>
+        {err && <div style={{ fontSize: 11, color: "#e8512a", marginTop: 6 }}>{err}</div>}
+        {weights[todayKey()] != null && (
+          <div
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: "#1f9e5a",
+              marginTop: 8,
+              padding: saved ? "7px 9px" : 0,
+              borderRadius: 7,
+              background: saved ? "#1f9e5a22" : "transparent",
+              transition: "background .2s",
+            }}
+          >
+            {saved ? "\u2713 Saved \u2014 " : ""}Logged {weights[todayKey()]} kg for today.
+          </div>
+        )}
+      </div>
+
+      {series.length > 0 && (
+        <div className="card" style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 11, letterSpacing: 2, color: C.mute, fontWeight: 700 }}>
+            WEIGHT TREND · {series.length} ENTR{series.length > 1 ? "IES" : "Y"}
+          </div>
+          <svg viewBox="0 0 300 120" style={{ width: "100%", marginTop: 10 }} preserveAspectRatio="none">
+            {series.map((pt, i) => {
+              const x = series.length > 1 ? (i / (series.length - 1)) * 296 + 2 : 150;
+              const y = 110 - ((pt.v - minV) / span) * 100;
+              return <circle key={i} cx={x} cy={y} r="2.5" fill={C.mute} />;
+            })}
+            {trend.length > 1 && (
+              <polyline
+                fill="none"
+                stroke={C.gold}
+                strokeWidth="2.5"
+                points={trend
+                  .map((v, i) => {
+                    const x = (i / (trend.length - 1)) * 296 + 2;
+                    const y = 110 - ((v - minV) / span) * 100;
+                    return `${x},${y}`;
+                  })
+                  .join(" ")}
+              />
+            )}
+          </svg>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: C.mute }}>
+            <span>{fmtDate(series[0].d).replace(/,.*/, "")}</span>
+            <span>
+              {minV.toFixed(1)}–{maxV.toFixed(1)} kg
+            </span>
+            <span>{fmtDate(series[series.length - 1].d).replace(/,.*/, "")}</span>
+          </div>
+          <div style={{ fontSize: 10.5, color: C.mute, marginTop: 8, lineHeight: 1.5 }}>
+            Gold line = 7-day average. Daily weight swings with water and food — the
+            average is the real trend. Goal here is recomposition: hold weight steady
+            while strength climbs and the waist tightens.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// MEALS
+// ============================================================
+function MealView({ meals, setMeals, mealDone, setMealDone }) {
+  const day = todayKey();
+  const toggle = (id) => setMealDone((M) => ({ ...M, [id + "|" + day]: !M[id + "|" + day] }));
+
+  const eaten = meals.filter((m) => mealDone[m.id + "|" + day]);
+  const sum = (k) => eaten.reduce((a, m) => a + mealMacros(m)[k], 0);
+  const planSum = (k) => meals.reduce((a, m) => a + mealMacros(m)[k], 0);
+  const eatenKcal = macroKcal({ protein: sum("protein"), carbs: sum("carbs"), fat: sum("fat") });
+
+  const editItem = (mealId, itemId, field, raw) =>
+    setMeals((MS) =>
+      MS.map((m) =>
+        m.id !== mealId
+          ? m
+          : { ...m, items: m.items.map((it) => (it.id !== itemId ? it : { ...it, [field]: raw })) }
+      )
+    );
+
+  return (
+    <div>
+      <div className="card" style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.gold, fontWeight: 700 }}>
+          TODAY · EATEN VS TARGET
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+          <Macro label="Protein" val={sum("protein")} tgt={TARGETS.protein} unit="g" color="#e8512a" />
+          <Macro label="Carbs" val={sum("carbs")} tgt={TARGETS.carbs} unit="g" color="#2a7de8" />
+          <Macro label="Fat" val={sum("fat")} tgt={TARGETS.fat} unit="g" color={C.gold} />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <Bar val={eatenKcal} tgt={TARGETS.kcal} color="#1f9e5a" />
+          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+            <span style={{ fontSize: 11, color: C.mute }}>Calories</span>
+            <span style={{ fontSize: 12, color: C.ink, fontWeight: 700 }}>
+              {eatenKcal} / {TARGETS.kcal} kcal
+            </span>
+          </div>
+        </div>
+        <div style={{ fontSize: 11, color: C.mute, marginTop: 10, lineHeight: 1.5 }}>
+          Lean-and-mean intake: ~{TARGETS.protein} g protein to preserve and repair muscle,
+          carbs concentrated around the workout window for power and recovery.
+        </div>
+      </div>
+
+      <div style={{ fontSize: 11, letterSpacing: 2, color: C.mute, margin: "18px 0 8px", fontWeight: 700 }}>
+        MEAL PLAN — TAP TO CHECK OFF · EDIT PORTIONS & MACROS
+      </div>
+
+      {meals.map((m) => {
+        const checked = !!mealDone[m.id + "|" + day];
+        const mc = mealMacros(m);
+        return (
+          <div key={m.id} className="card" style={{ ...card, opacity: checked ? 0.6 : 1 }}>
+            <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+              <button onClick={() => toggle(m.id)} style={checkBox(checked)}>
+                {checked ? "✓" : ""}
+              </button>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                  <div style={{ fontWeight: 700, color: C.ink, fontSize: 14 }}>{m.name}</div>
+                  <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>{macroKcal(mc)} kcal</div>
+                </div>
+                <div style={{ fontSize: 10.5, color: C.mute, marginTop: 1, marginBottom: 8 }}>
+                  {mc.protein}P · {mc.carbs}C · {mc.fat}F
+                </div>
+
+                <div style={ingHead}>
+                  <span style={{ flex: 1 }}>Food</span>
+                  <span style={ingCol}>qty</span>
+                  <span style={ingCol}>P</span>
+                  <span style={ingCol}>C</span>
+                  <span style={ingCol}>F</span>
+                </div>
+
+                {m.items.map((it) => (
+                  <div key={it.id} style={ingRow}>
+                    <span
+                      style={{
+                        flex: 1,
+                        fontSize: 12,
+                        color: C.ink,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {it.food}
+                    </span>
+                    <input
+                      value={it.qty}
+                      onChange={(e) => editItem(m.id, it.id, "qty", e.target.value)}
+                      style={{ ...ingInp, width: 78, textAlign: "left" }}
+                    />
+                    {["protein", "carbs", "fat"].map((f) => (
+                      <input
+                        key={f}
+                        value={it[f]}
+                        inputMode="numeric"
+                        onChange={(e) => editItem(m.id, it.id, f, e.target.value.replace(/\D/g, ""))}
+                        style={ingInp}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      <div style={{ ...card, marginTop: 10, fontSize: 12, color: C.mute }}>
+        Full plan totals:{" "}
+        <b style={{ color: C.ink }}>
+          {planSum("protein")}P · {planSum("carbs")}C · {planSum("fat")}F ·{" "}
+          {macroKcal({ protein: planSum("protein"), carbs: planSum("carbs"), fat: planSum("fat") })} kcal
+        </b>
+        <div style={{ marginTop: 6, fontSize: 11 }}>
+          Portions are starting estimates. Weigh your food, correct the qty + macro
+          numbers, and the totals re-sum automatically.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Macro({ label, val, tgt, unit, color }) {
+  return (
+    <div style={{ flex: 1 }}>
+      <div style={{ fontSize: 20, fontWeight: 800, color: C.ink, fontFamily: "Georgia, serif" }}>
+        {val}
+        <span style={{ fontSize: 12, color: C.mute }}>
+          /{tgt}
+          {unit}
+        </span>
+      </div>
+      <div style={{ fontSize: 10, color: C.mute, textTransform: "uppercase", letterSpacing: 1 }}>
+        {label}
+      </div>
+      <Bar val={val} tgt={tgt} color={color} />
+    </div>
+  );
+}
+function Bar({ val, tgt, color }) {
+  const pct = Math.min(100, tgt ? (val / tgt) * 100 : 0);
+  return (
+    <div style={{ height: 5, background: C.line, borderRadius: 3, marginTop: 5, overflow: "hidden" }}>
+      <div style={{ height: "100%", width: pct + "%", background: color, transition: "width .3s" }} />
+    </div>
+  );
+}
+
+// ============================================================
+// PROGRESS — top-set weight per exercise. Mode-aware: each
+// exercise belongs to one mode, so gym/home never mix.
+// ============================================================
+function ProgressView({ logs }) {
+  // exercise ids that have logged data — key shape "mode|exId|date"
+  const exIds = [...new Set(Object.keys(logs).map((k) => k.split("|")[1]))].filter(
+    (id) => ALL_EX[id]
+  );
+  const [sel, setSel] = useState(null);
+  const active = sel && exIds.includes(sel) ? sel : exIds[0];
+
+  if (exIds.length === 0)
+    return (
+      <div style={{ ...card, marginTop: 20, textAlign: "center", color: C.mute }}>
+        No data yet. Log a few sets on the Train tab and your top-set progression shows up here.
+      </div>
+    );
+
+  // figure out which mode this exercise lives in (for the log prefix)
+  const modeOf = (id) => (id[0] === "g" ? "gym" : "home");
+  const activeMode = modeOf(active);
+  const prefix = activeMode + "|" + active + "|";
+
+  const dates = Object.keys(logs)
+    .filter((k) => k.startsWith(prefix) && logs[k]?.length)
+    .map((k) => k.split("|")[2])
+    .sort();
+  const seriesData = dates.map((d) => {
+    const sets = logs[prefix + d];
+    const top = Math.max(...sets.map((s) => Number(s.w) || 0));
+    const vol = sets.reduce((a, s) => a + (Number(s.w) || 0) * (Number(s.r) || 0), 0);
+    return { d, top, vol };
+  });
+  const maxTop = Math.max(...seriesData.map((s) => s.top), 1);
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "14px 0" }}>
+        {exIds.map((id) => {
+          const on = active === id;
+          const a = modeAccent(modeOf(id));
+          return (
+            <button
+              key={id}
+              onClick={() => setSel(id)}
+              style={{
+                flex: "0 0 auto",
+                padding: "7px 12px",
+                borderRadius: 999,
+                border: `1px solid ${on ? a : C.line}`,
+                background: on ? a : "transparent",
+                color: on ? "#0c0d0e" : C.mute,
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {ALL_EX[id].name}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="card" style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: modeAccent(activeMode), fontWeight: 700 }}>
+          TOP-SET WEIGHT · {activeMode.toUpperCase()}
+        </div>
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 17, color: C.ink, marginBottom: 14 }}>
+          {ALL_EX[active].name}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 150 }}>
+          {seriesData.map((s, i) => (
+            <div key={i} style={{ flex: 1, textAlign: "center" }}>
+              <div style={{ fontSize: 11, color: C.ink, fontWeight: 700, marginBottom: 4 }}>{s.top}</div>
+              <div
+                style={{
+                  height: (s.top / maxTop) * 110,
+                  background: "linear-gradient(180deg,#e8a13a,#e8512a)",
+                  borderRadius: "4px 4px 0 0",
+                  minHeight: 4,
+                }}
+              />
+              <div style={{ fontSize: 9, color: C.mute, marginTop: 4 }}>
+                {fmtDate(s.d).split(",")[0]}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ marginTop: 14, fontSize: 12, color: C.mute, lineHeight: 1.6 }}>
+          {seriesData.length >= 2 &&
+            (() => {
+              const first = seriesData[0].top,
+                last = seriesData[seriesData.length - 1].top;
+              const chg = first ? ((last - first) / first) * 100 : 0;
+              return (
+                <span>
+                  Change since first session:{" "}
+                  <b style={{ color: chg >= 0 ? "#1f9e5a" : "#e8512a" }}>
+                    {chg >= 0 ? "+" : ""}
+                    {chg.toFixed(1)}%
+                  </b>
+                  . {chg <= 0 && "Flat top-set load — chase reps, tempo or a pause before adding weight."}
+                </span>
+              );
+            })()}
+          {seriesData.length < 2 && "Log this exercise again to see a top-set trend."}
+        </div>
+      </div>
+
+      <div className="card" style={{ ...card }}>
+        <div style={{ fontSize: 11, letterSpacing: 2, color: C.mute, fontWeight: 700, marginBottom: 8 }}>
+          SESSION VOLUME (kg lifted)
+        </div>
+        {seriesData
+          .slice()
+          .reverse()
+          .map((s, i) => (
+            <div key={i} style={setRow}>
+              <span style={{ color: C.mute, fontSize: 12 }}>{fmtDate(s.d)}</span>
+              <span style={{ color: C.ink, fontWeight: 700 }}>{s.vol.toLocaleString()} kg</span>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// STYLE OBJECTS
+// ============================================================
+const wrap = {
+  maxWidth: 480,
+  margin: "0 auto",
+  minHeight: "100vh",
+  background: C.bg,
+  color: C.ink,
+  fontFamily: "'Helvetica Neue', Arial, sans-serif",
+};
+const head = {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "flex-start",
+  padding: "20px 16px 6px",
+};
+const h1 = {
+  margin: "2px 0 0",
+  fontFamily: "Georgia, 'Times New Roman', serif",
+  fontSize: 28,
+  fontWeight: 400,
+  letterSpacing: -0.5,
+};
+const nav = {
+  display: "flex",
+  gap: 2,
+  padding: "10px 16px 4px",
+  position: "sticky",
+  top: 0,
+  background: C.bg,
+  zIndex: 10,
+  overflowX: "auto",
+};
+const tabBtn = (on) => ({
+  flex: "1 0 auto",
+  minWidth: 58,
+  padding: "9px 6px",
+  border: "none",
+  borderBottom: `2px solid ${on ? C.gold : C.line}`,
+  background: "transparent",
+  color: on ? C.ink : C.mute,
+  fontSize: 13,
+  fontWeight: 700,
+  letterSpacing: 0.5,
+  cursor: "pointer",
+});
+const card = {
+  background: C.panel,
+  border: `1px solid ${C.line}`,
+  borderRadius: 12,
+  padding: 14,
+  marginBottom: 10,
+};
+const setRow = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "6px 8px",
+  background: C.panel2,
+  borderRadius: 7,
+};
+const inp = {
+  flex: 1,
+  background: C.panel2,
+  border: `1px solid ${C.line}`,
+  borderRadius: 8,
+  padding: "10px",
+  color: C.ink,
+  fontSize: 14,
+  textAlign: "center",
+};
+const addBtn = {
+  flex: "0 0 84px",
+  border: "none",
+  borderRadius: 8,
+  color: "#0c0d0e",
+  fontWeight: 800,
+  fontSize: 13,
+  cursor: "pointer",
+};
+const xBtn = {
+  background: "transparent",
+  border: "none",
+  color: C.mute,
+  cursor: "pointer",
+  fontSize: 12,
+};
+const checkBox = (on) => ({
+  width: 26,
+  height: 26,
+  flex: "0 0 26px",
+  borderRadius: 7,
+  border: `1.5px solid ${on ? "#1f9e5a" : C.line}`,
+  background: on ? "#1f9e5a" : "transparent",
+  color: "#0c0d0e",
+  fontWeight: 900,
+  cursor: "pointer",
+});
+const restWrap = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  padding: "9px 12px",
+  borderRadius: 10,
+  border: `1px solid ${C.line}`,
+  background: C.panel,
+  marginBottom: 8,
+};
+const restAction = {
+  flex: "0 0 auto",
+  padding: "8px 12px",
+  borderRadius: 7,
+  border: "none",
+  color: "#0c0d0e",
+  fontWeight: 800,
+  fontSize: 12,
+  cursor: "pointer",
+};
+const repeatBtn = {
+  width: "100%",
+  marginTop: 8,
+  padding: "9px",
+  borderRadius: 8,
+  border: `1px dashed ${C.line}`,
+  background: "transparent",
+  color: C.mute,
+  fontSize: 12,
+  fontWeight: 700,
+  cursor: "pointer",
+};
+const ingHead = {
+  display: "flex",
+  alignItems: "center",
+  gap: 4,
+  fontSize: 9,
+  color: C.mute,
+  textTransform: "uppercase",
+  letterSpacing: 0.5,
+  paddingBottom: 3,
+  borderBottom: `1px solid ${C.line}`,
+  marginBottom: 4,
+};
+const ingCol = { width: 30, textAlign: "center", flex: "0 0 30px" };
+const ingRow = { display: "flex", alignItems: "center", gap: 4, padding: "3px 0" };
+const ingInp = {
+  width: 30,
+  flex: "0 0 30px",
+  background: C.panel2,
+  border: `1px solid ${C.line}`,
+  borderRadius: 5,
+  padding: "5px 3px",
+  color: C.ink,
+  fontSize: 12,
+  textAlign: "center",
+};
+const hintBox = (tone) => {
+  const c = tone === "go" ? "#1f9e5a" : tone === "warn" ? "#e8512a" : C.gold;
+  return {
+    marginTop: 9,
+    padding: "8px 10px",
+    borderRadius: 8,
+    background: c + "1a",
+    border: `1px solid ${c}55`,
+    color: c,
+    fontSize: 11.5,
+    lineHeight: 1.5,
+  };
+};
+
+const rootEl = document.getElementById("root");
+ReactDOM.createRoot(rootEl).render(<App />);
+</script>
+</body>
+</html>
